@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+namespace App\Repository;
+
+use PDO;
+
+/**
+ * Шар Repository: увесь SQL для промокодів лише тут (жодного HTTP).
+ */
 final class PromoRepository
 {
     public function __construct(private readonly PDO $pdo) {}

@@ -2,6 +2,14 @@
 
 declare(strict_types=1);
 
+namespace App\Repository;
+
+use PDO;
+use RuntimeException;
+
+/**
+ * Шар Repository: увесь SQL для товарів і категорій лише тут (жодного HTTP).
+ */
 final class ProductRepository
 {
     public function __construct(private readonly PDO $pdo) {}
@@ -47,6 +55,7 @@ final class ProductRepository
                     p.sku,
                     p.name,
                     p.price,
+                    p.category_id,
                     c.name AS category,
                     c.slug AS category_slug,
                     p.image,
@@ -80,6 +89,7 @@ final class ProductRepository
                     p.sku,
                     p.name,
                     p.price,
+                    p.category_id,
                     c.name AS category,
                     c.slug AS category_slug,
                     p.image,
@@ -101,6 +111,57 @@ final class ProductRepository
 
         $row = $stmt->fetch();
         return $row ? $this->normalizeRow($row) : null;
+    }
+
+    /**
+     * Повертає до $limit схожих товарів тієї ж категорії (без самого товару).
+     */
+    public function findRelated(int $productId, string $categorySlug, int $limit = 3): array
+    {
+        $safeLimit = max(1, min(10, $limit));
+        $sql = 'SELECT
+                    p.id,
+                    p.slug,
+                    p.sku,
+                    p.name,
+                    p.price,
+                    p.category_id,
+                    c.name AS category,
+                    c.slug AS category_slug,
+                    p.image,
+                    p.badge,
+                    p.description,
+                    p.spec,
+                    p.stock,
+                    p.rating,
+                    p.created_at
+                FROM products p
+                INNER JOIN categories c ON c.id = p.category_id
+                WHERE c.slug = :category_slug AND p.id != :product_id
+                ORDER BY p.rating DESC, p.id ASC
+                LIMIT :limit';
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->bindValue(':category_slug', $categorySlug, PDO::PARAM_STR);
+        $stmt->bindValue(':product_id', $productId, PDO::PARAM_INT);
+        $stmt->bindValue(':limit', $safeLimit, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return array_map([$this, 'normalizeRow'], $stmt->fetchAll());
+    }
+
+    public function findCategoryId(string $nameOrSlug): ?int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM categories WHERE name = :name OR slug = :slug LIMIT 1'
+        );
+        $stmt->execute([
+            ':name' => $nameOrSlug,
+            ':slug' => $nameOrSlug,
+        ]);
+        $found = $stmt->fetchColumn();
+
+        return $found === false ? null : (int) $found;
     }
 
     public function getCategoriesWithCounts(): array
@@ -135,100 +196,29 @@ final class ProductRepository
         return (int) $this->pdo->query('SELECT COUNT(*) FROM products')->fetchColumn();
     }
 
-    public function create(array $data): array
+    /**
+     * @param array<string, mixed> $record
+     */
+    public function insert(array $record): array
     {
-        $errors = [];
-
-        $name = trim((string) ($data['name'] ?? ''));
-        $price = $data['price'] ?? null;
-        $categoryInput = trim((string) ($data['category'] ?? ''));
-        $description = trim((string) ($data['description'] ?? ''));
-        $spec = trim((string) ($data['spec'] ?? ''));
-        $image = trim((string) ($data['image'] ?? 'images/hero.jpg'));
-        $badge = trim((string) ($data['badge'] ?? 'Новинка'));
-        $stock = isset($data['stock']) ? (int) $data['stock'] : 10;
-        $rating = isset($data['rating']) ? (float) $data['rating'] : 4.8;
-
-        $nameLength = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
-        if ($name === '' || $nameLength < 3) {
-            $errors['name'] = 'Назва товару має містити щонайменше 3 символи.';
-        }
-
-        if (!is_numeric($price) || (int) $price <= 0) {
-            $errors['price'] = 'Ціна має бути додатним числом.';
-        }
-
-        if ($categoryInput === '') {
-            $errors['category'] = 'Вкажіть категорію (назву або slug).';
-        }
-
-        if ($description === '') {
-            $errors['description'] = 'Додайте опис товару або послуги.';
-        }
-
-        if ($spec === '') {
-            $errors['spec'] = 'Вкажіть характеристики (spec).';
-        }
-
-        if ($stock < 0) {
-            $errors['stock'] = 'Кількість на складі не може бути від’ємною.';
-        }
-
-        if ($rating < 0 || $rating > 5) {
-            $errors['rating'] = 'Рейтинг має бути в діапазоні від 0 до 5.';
-        }
-
-        $categoryId = null;
-        if ($categoryInput !== '') {
-            $stmt = $this->pdo->prepare('SELECT id FROM categories WHERE name = :val OR slug = :val LIMIT 1');
-            $stmt->execute([':val' => $categoryInput]);
-            $found = $stmt->fetchColumn();
-            if ($found === false) {
-                $errors['category'] = 'Категорію не знайдено в базі даних.';
-            } else {
-                $categoryId = (int) $found;
-            }
-        }
-
-        if ($errors !== []) {
-            Response::error('Помилка валідації даних товару.', 422, $errors);
-        }
-
-        $slug = trim((string) ($data['slug'] ?? ''));
-        if ($slug === '') {
-            $slug = 'item-' . bin2hex(random_bytes(4));
-        }
-
-        $sku = trim((string) ($data['sku'] ?? ''));
-        if ($sku === '') {
-            $sku = 'KS-NEW-' . strtoupper(bin2hex(random_bytes(2)));
-        }
-
         $insert = $this->pdo->prepare(
             'INSERT INTO products (slug, sku, name, price, category_id, image, badge, description, spec, stock, rating)
              VALUES (:slug, :sku, :name, :price, :category_id, :image, :badge, :description, :spec, :stock, :rating)'
         );
 
-        try {
-            $insert->execute([
-                ':slug' => $slug,
-                ':sku' => $sku,
-                ':name' => $name,
-                ':price' => (int) $price,
-                ':category_id' => $categoryId,
-                ':image' => $image !== '' ? $image : 'images/hero.jpg',
-                ':badge' => $badge,
-                ':description' => $description,
-                ':spec' => $spec,
-                ':stock' => $stock,
-                ':rating' => round($rating, 1),
-            ]);
-        } catch (PDOException $e) {
-            if (str_contains($e->getMessage(), 'UNIQUE')) {
-                Response::error('Товар із таким slug або SKU вже існує.', 409);
-            }
-            throw $e;
-        }
+        $insert->execute([
+            ':slug' => $record['slug'],
+            ':sku' => $record['sku'],
+            ':name' => $record['name'],
+            ':price' => $record['price'],
+            ':category_id' => $record['category_id'],
+            ':image' => $record['image'],
+            ':badge' => $record['badge'],
+            ':description' => $record['description'],
+            ':spec' => $record['spec'],
+            ':stock' => $record['stock'],
+            ':rating' => $record['rating'],
+        ]);
 
         $created = $this->findOne((string) $this->pdo->lastInsertId());
         if ($created === null) {
@@ -238,6 +228,10 @@ final class ProductRepository
         return $created;
     }
 
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
     private function normalizeRow(array $row): array
     {
         return [

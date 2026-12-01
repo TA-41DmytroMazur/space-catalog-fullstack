@@ -3,6 +3,7 @@ frontend/node_modules/
 frontend/dist/
 frontend/.env.local
 frontend/.env.*.local
+backend/vendor/
 
 # SQLite transient journal files (keep catalog.sqlite committed for instant launch)
 backend/database/*.sqlite-wal
