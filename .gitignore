@@ -1,0 +1,20 @@
+# Dependencies & builds
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.*.local
+
+# SQLite transient journal files (keep catalog.sqlite committed for instant launch)
+backend/database/*.sqlite-wal
+backend/database/*.sqlite-shm
+backend/database/*.sqlite-journal
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/
